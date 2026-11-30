@@ -182,3 +182,51 @@ test("non-Steam shortcuts get no entry", () => {
     } finally { h.cleanup(); }
   }
 });
+
+function loadLookup(ui) {
+  const source = readFileSync(new URL("../../src/patch.tsx", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  });
+  const module = { exports: {} };
+  vm.runInNewContext(outputText, {
+    module, exports: module.exports, window: {},
+    require(name) { return name === "@decky/ui" ? { findModuleByExport: () => undefined, ...ui } : {}; },
+  });
+  return module.exports.findLibraryContextMenu;
+}
+
+class ScopedMenu { render() {} GetTargetApps() {} BuildManageSubmenu() {} }
+
+test("ES-module Steam clients: the menu class is found in Decky's module scopes", () => {
+  class Other { render() {} }
+  const unreadable = { get broken() { throw new ReferenceError("not initialized"); } };
+  const find = loadLookup({
+    moduleScopes: new Map([["library.js", { a: Other, b: 1 }], ["bad.js", unreadable], ["chunk.js", { c: null, d: ScopedMenu }]]),
+  });
+  assert.equal(find(), ScopedMenu);
+});
+
+test("a failing webpack lookup falls back to the module scopes", () => {
+  const find = loadLookup({
+    findModuleByExport() { throw new Error("Steam changed"); },
+    moduleScopes: new Map([["chunk.js", { d: ScopedMenu }]]),
+  });
+  assert.equal(find(), ScopedMenu);
+});
+
+test("the webpack menu is used when both lookups find one", () => {
+  class WebpackMenu { render() {} }
+  const find = loadLookup({
+    findModuleByExport: () => ({ factory: function () { /* navigator: */ } }),
+    fakeRenderComponent: () => ({ type: WebpackMenu }),
+    moduleScopes: new Map([["chunk.js", { d: ScopedMenu }]]),
+  });
+  assert.equal(find(), WebpackMenu);
+});
+
+test("a subclass of the menu is not taken for the menu", () => {
+  class Derived extends ScopedMenu {}
+  const find = loadLookup({ moduleScopes: new Map([["chunk.js", { d: Derived }]]) });
+  assert.equal(find(), undefined);
+});

@@ -2,7 +2,7 @@ import { routerHook } from "@decky/api";
 import { definePlugin, useParams } from "@decky/ui";
 import type { ComponentType } from "react";
 
-import contextMenuPatch, { LibraryContextMenu } from "./patch";
+import contextMenuPatch, { findLibraryContextMenu } from "./patch";
 import CreamDeckPage from "./views/CreamDeckPage";
 import { refreshUpdate } from "./hooks/useUpdateInfo";
 import { logFrontend } from "./utils/backend";
@@ -20,6 +20,11 @@ function GameRoute() {
 
 function patchContextMenu() {
   try {
+    const LibraryContextMenu = findLibraryContextMenu();
+    if (!LibraryContextMenu) {
+      logFrontend("warning", "Game context menu not found; the CreamDeck menu entry is unavailable");
+      return undefined;
+    }
     return contextMenuPatch(LibraryContextMenu);
   } catch (error) {
     logFrontend("error", "Patch the game context menu", error);
