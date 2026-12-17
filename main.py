@@ -8,7 +8,6 @@ sys.path.append(os.path.join(os.path.dirname(__file__), "py_modules"))
 import decky
 import install_manager as manager
 import install_state
-import memory_watch
 import plugin_log
 import steam_library
 import steamcmd
@@ -95,7 +94,6 @@ def find_leftover(state):
 
 
 class Plugin:
-    @memory_watch.tracked
     async def get_game_page(self, app_id: str, target_directory: str | None = None):
         # Local state and maintenance remain available without a network.
         async with manager.LOCK:
@@ -139,7 +137,6 @@ class Plugin:
             except Exception as error:
                 return {"found": False, **failure(error)}
 
-    @memory_watch.tracked
     async def get_dlc_page(self, app_id: str, force: bool = False):
         # Only a forced refresh comes from the user pressing Refresh; the page
         # load itself is not a user action.
@@ -155,7 +152,6 @@ class Plugin:
             return failure(manager.OperationError("game_not_found"))
         return await steamcmd.get_page(app_id, game["branch"], game["build_id"], force)
 
-    @memory_watch.tracked
     async def diagnose_install(self, app_id: str, unlocker: str, proxy: bool, proxy_dll: str,
                                target_directory: str = "."):
         async with manager.LOCK:
@@ -171,7 +167,6 @@ class Plugin:
             except Exception as error:
                 return failure(error)
 
-    @memory_watch.tracked
     @plugin_log.user_action(decky.logger, describe_install)
     async def install_dlc_unlocker(self, app_id: str, unlocker: str, enabled_dlc_ids: list[str],
                                    proxy: bool = False, proxy_dll: str = "winmm",
@@ -237,17 +232,14 @@ class Plugin:
             except Exception as error:
                 return failure(error)
 
-    @memory_watch.tracked
     @plugin_log.user_action(decky.logger, describe_uninstall)
     async def uninstall_dlc_unlocker(self, app_id: str):
         return await self._remove(app_id)
 
-    @memory_watch.tracked
     @plugin_log.user_action(decky.logger, lambda app_id: f"Force cleanup of unlocker files for {game_label(app_id)}")
     async def force_cleanup(self, app_id: str):
         return await self._remove(app_id)
 
-    @memory_watch.tracked
     @plugin_log.user_action(decky.logger, lambda app_id: f"Remove the leftovers of uninstalled app {app_id}")
     async def remove_leftover(self, app_id: str):
         """Forget a game Steam no longer has, deleting its unlocker files when the
@@ -273,7 +265,6 @@ class Plugin:
             except Exception as error:
                 return failure(error)
 
-    @memory_watch.tracked
     async def list_installed_games(self):
         """Read-only summary of recorded installations; never locks, recovers or hashes."""
         def collect():
@@ -291,29 +282,23 @@ class Plugin:
         except Exception as error:
             return failure(error)
 
-    @memory_watch.tracked
     async def get_log(self, limit: int = 500):
         return await asyncio.to_thread(LOG.read, max(1, min(int(limit), 2000)))
 
-    @memory_watch.tracked
     @plugin_log.user_action(decky.logger, lambda: "Clear the log")
     async def clear_log(self):
         await asyncio.to_thread(LOG.clear)
 
-    @memory_watch.tracked
     async def get_log_export_directory(self):
         return await asyncio.to_thread(LOG.export_directory, decky.DECKY_USER_HOME)
 
-    @memory_watch.tracked
     @plugin_log.user_action(decky.logger, lambda directory="": f"Export the log to {directory or '~/Downloads'}")
     async def export_log(self, directory: str = ""):
         return await asyncio.to_thread(LOG.export, decky.DECKY_USER_HOME, directory or None)
 
-    @memory_watch.tracked
     async def log_frontend(self, level: str, message: str):
         plugin_log.log_frontend(decky.logger, level, message)
 
-    @memory_watch.tracked
     async def get_update_info(self, force: bool = False):
         current = decky.DECKY_PLUGIN_VERSION
         try:
@@ -326,11 +311,8 @@ class Plugin:
 
     async def _main(self):
         LOG.attach(decky.logger, f"CreamDeck v{decky.DECKY_PLUGIN_VERSION} started")
-        if not memory_watch.start(decky.logger.warning):
-            decky.logger.info("memory watch unavailable: resident memory can't be read")
 
     async def _unload(self):
-        memory_watch.stop()
         decky.logger.info("plugin unloaded")
         LOG.detach()
 
