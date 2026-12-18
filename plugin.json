@@ -5,7 +5,7 @@
   "api_version": 1,
   "publish": {
     "tags": ["dlc", "steam"],
-    "description": "Select an installed Steam game from its library context menu and unlock its DLC (SmokeAPI/CreamAPI), directly on the Steam Deck.",
+    "description": "Unlocks DLC for installed Steam games with SmokeAPI or CreamAPI, from the library context menu.",
     "image": "https://raw.githubusercontent.com/Qiming-Liu/CreamDeck/main/docs/cover.png"
   }
 }
