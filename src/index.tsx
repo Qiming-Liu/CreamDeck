@@ -2,7 +2,7 @@ import { routerHook } from "@decky/api";
 import { definePlugin, useParams } from "@decky/ui";
 import type { ComponentType } from "react";
 
-import contextMenuPatch, { findLibraryContextMenu } from "./patch";
+import installGameMenu from "./patch";
 import CreamDeckPage from "./views/CreamDeckPage";
 import { refreshUpdate } from "./hooks/useUpdateInfo";
 import { logFrontend } from "./utils/backend";
@@ -18,20 +18,6 @@ function GameRoute() {
   return <CreamDeckPage key={appId} appId={appId ?? null} />;
 }
 
-function patchContextMenu() {
-  try {
-    const LibraryContextMenu = findLibraryContextMenu();
-    if (!LibraryContextMenu) {
-      logFrontend("warning", "Game context menu not found; the CreamDeck menu entry is unavailable");
-      return undefined;
-    }
-    return contextMenuPatch(LibraryContextMenu);
-  } catch (error) {
-    logFrontend("error", "Patch the game context menu", error);
-    return undefined;
-  }
-}
-
 function addRoute(path: string, component: ComponentType, exact: boolean) {
   try {
     routerHook.addRoute(path, component, { exact });
@@ -41,7 +27,7 @@ function addRoute(path: string, component: ComponentType, exact: boolean) {
 }
 
 export default definePlugin(() => {
-  const menuPatch = patchContextMenu();
+  const removeGameMenu = installGameMenu();
   void refreshUpdate();
 
   addRoute(ROUTE, GameRoute, false);
@@ -53,7 +39,7 @@ export default definePlugin(() => {
     icon: <PluginIcon />,
     onDismount() {
       routerHook.removeRoute(ROUTE);
-      menuPatch?.unpatch();
+      removeGameMenu();
     },
   };
 });

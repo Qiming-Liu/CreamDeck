@@ -1,21 +1,6 @@
-import {
-  afterPatch,
-  type Export,
-  fakeRenderComponent,
-  findInReactTree,
-  findInTree,
-  findModuleByExport,
-  MenuItem,
-  moduleScopes,
-  Navigation,
-  type Patch,
-} from "@decky/ui";
-import type { FC } from "react";
+import { afterPatch, findInReactTree, findInTree, findVar, MenuItem, Navigation, type Patch } from "@decky/ui";
 
-declare module "@decky/ui" {
-  /** Decky 4 only: each ES module's top-level variables, keyed by file. */
-  export const moduleScopes: Map<string, Record<string, unknown>> | undefined;
-}
+import { logFrontend } from "./utils/backend";
 
 const MENU_ITEM_KEY = "creamdeck";
 const APP_PROPERTIES_ITEM = "AppProperties";
@@ -115,135 +100,80 @@ const patchMenuItems = (menuItems: any, appid: number) => {
   spliceMenuItem(items, updatedAppid);
 };
 
-/**
- * Patches the game library context menu to add a "CreamDeck" entry.
- * @param LibraryContextMenu The game context menu.
- * @returns A patch object; call `.unpatch()` to remove it when the plugin dismounts.
- */
-const contextMenuPatch = (LibraryContextMenu: any) => {
-  const nested: Patch[] = [];
-  const patchedTypes = new Set<any>();
-  const patches: {
-    outer?: Patch;
-    inner?: Patch;
-    unpatch: () => void;
-  } = {
-    unpatch: () => {
-      return null;
-    },
-  };
-  patches.outer = afterPatch(LibraryContextMenu.prototype, "render", (_: Record<string, unknown>[], component: any) => {
-    let appid: number | undefined;
-    if (component._owner) {
-      appid = component._owner.pendingProps.overview.appid;
-    } else {
-      const foundApp = findInTree(component.props.children, (x) => x?.app?.appid, { walkable: ["props", "children"] });
-      if (foundApp) {
-        appid = foundApp.app.appid;
-      }
-    }
-    if (appid === undefined) {
-      return component;
-    }
-
-    if (!patches.inner) {
-      patches.inner = afterPatch(component, "type", (_: any, ret: any) => {
-        // Patch each menu type once, even if Steam renders it repeatedly.
-        const prototype = ret.type.prototype;
-        if (patchedTypes.has(prototype)) return ret;
-        patchedTypes.add(prototype);
-        nested.push(afterPatch(prototype, "render", (_: any, ret2: any) => {
-          const menuItems = ret2.props.children[0]; // always the first child
-          if (!isOpeningAppContextMenu(menuItems)) return ret2;
-          try {
-            handleItemDupes(menuItems);
-          } catch (error) {
-            return ret2;
-          }
-          patchMenuItems(menuItems, appid!);
-          return ret2;
-        }));
-
-        // when Steam decides to refresh the app overview
-        nested.push(afterPatch(prototype, "shouldComponentUpdate", ([nextProps]: any, shouldUpdate: any) => {
-          try {
-            handleItemDupes(nextProps.children);
-          } catch (error) {
-            // wrong context menu (probably)
-            return shouldUpdate;
-          }
-
-          if (shouldUpdate === true) {
-            patchMenuItems(nextProps.children, appid!);
-          }
-
-          return shouldUpdate;
-        }));
-        return ret;
-      });
-    } else {
-      spliceMenuItem(component.props.children, appid);
-    }
-    return component;
-  });
-  patches.unpatch = () => {
-    for (const patch of nested.splice(0).reverse()) patch.unpatch();
-    patchedTypes.clear();
-    patches.outer?.unpatch();
-    patches.inner?.unpatch();
-  };
-  return patches;
-};
-
-const MENU_METHODS = ["render", "GetTargetApps", "BuildManageSubmenu"];
-const hasOwn = (target: object, key: string) => Object.prototype.hasOwnProperty.call(target, key);
-
-/** The menu class declares these methods itself; a subclass would only inherit them. */
-const isLibraryContextMenu = (value: unknown) => {
-  const proto = typeof value === "function" ? value.prototype : undefined;
-  return !!proto && MENU_METHODS.every((key) => hasOwn(proto, key) && typeof proto[key] === "function");
-};
-
-/** Webpack Steam clients export the menu factory from a module that names its class. */
-const findWebpackMenu = () => {
-  try {
-    const module = findModuleByExport((e: Export) => e?.toString?.().includes("().LibraryContextMenu"));
-    const factory = Object.values(module || {}).find((sibling) => sibling?.toString().includes("navigator:"));
-    const menu = factory && fakeRenderComponent(factory as FC)?.type;
-    return menu?.prototype?.render ? menu : undefined;
-  } catch {
-    // An ES-module client has no such module; its menu is looked up next.
-    return undefined;
-  }
-};
+/** The game context menu is the class with these methods, wherever Steam keeps it. */
+const findLibraryContextMenu = () =>
+  findVar(
+    (variable) =>
+      variable?.prototype?.AddToNewCollection && variable.prototype.AddToFavorites && variable.prototype.BuildManageSubmenu,
+  );
 
 /**
- * Newer Steam clients load ES modules; Decky 4 lists their top-level variables in
- * `moduleScopes`. The menu class is no longer exported or named there, so it is
- * recognized by its own methods. A variable that cannot be read is skipped.
+ * Adds the "CreamDeck" entry to the game library context menu.
+ * @returns A function that removes every patch when the plugin dismounts.
  */
-const findScopedMenu = () => {
-  if (typeof moduleScopes?.values !== "function") return undefined;
-  for (const scope of Array.from(moduleScopes.values())) {
-    if (!scope || typeof scope !== "object") continue;
-    let names: string[];
-    try { names = Object.keys(scope); } catch { continue; }
-    for (const name of names) {
+export default function installGameMenu(): () => void {
+  const patches: Patch[] = [];
+  const prototypes = new WeakSet<object>();
+  const components = new WeakSet<object>();
+  let currentAppId = 0;
+  const cleanup = () => {
+    for (const patch of patches.splice(0).reverse()) {
       try {
-        const value = scope[name];
-        if (isLibraryContextMenu(value)) return value as any;
-      } catch {
-        // Unreadable, e.g. not initialized yet.
+        patch.unpatch();
+      } catch (error) {
+        logFrontend("warning", "Remove a game context menu patch", error);
       }
     }
+  };
+  // A failing handler only skips this menu; Steam still gets its own result.
+  const hook = (target: any, key: string, handler: (args: any[], result: any) => void) => {
+    patches.push(afterPatch(target, key, (args: any[], result: any) => {
+      try {
+        handler(args, result);
+      } catch (error) {
+        logFrontend("warning", "Skip an incompatible game context menu", error);
+      }
+      return result;
+    }));
+  };
+  const update = (items: any, appid: number) => {
+    if (!appid || !isOpeningAppContextMenu(items)) return;
+    handleItemDupes(items);
+    patchMenuItems(items, appid);
+  };
+  try {
+    const LibraryContextMenu = findLibraryContextMenu();
+    if (typeof LibraryContextMenu?.prototype?.render !== "function") {
+      logFrontend("warning", "Game context menu not found; the CreamDeck menu entry is unavailable");
+      return cleanup;
+    }
+    hook(LibraryContextMenu.prototype, "render", (_, component) => {
+      const overviewId = component?._owner?.pendingProps?.overview?.appid;
+      const found = findInTree(component?.props?.children, (x) => x?.app?.appid, { walkable: ["props", "children"] });
+      const appid = overviewId ?? found?.app?.appid;
+      if (!appid) return;
+      currentAppId = appid;
+      if (!components.has(component) && typeof component.type === "function") {
+        components.add(component);
+        hook(component, "type", (_, ret) => {
+          // Patch each menu type once, even if Steam renders it repeatedly.
+          const proto = ret?.type?.prototype;
+          if (typeof proto?.render !== "function" || prototypes.has(proto)) return;
+          prototypes.add(proto);
+          hook(proto, "render", (_, rendered) => update(rendered?.props?.children?.[0], currentAppId));
+          // when Steam decides to refresh the app overview
+          if (typeof proto.shouldComponentUpdate === "function") {
+            hook(proto, "shouldComponentUpdate", ([next], result) => {
+              if (result === true) update(next?.children, currentAppId);
+            });
+          }
+        });
+      }
+      update(component?.props?.children, appid);
+    });
+  } catch (error) {
+    logFrontend("error", "Patch the game context menu", error);
+    cleanup();
   }
-  return undefined;
-};
-
-/**
- * Game context menu component. There is no public API for it, so it is located
- * through Steam's internals; undefined when neither lookup finds it.
- */
-export const findLibraryContextMenu = () => findWebpackMenu() ?? findScopedMenu();
-
-export default contextMenuPatch;
+  return cleanup;
+}

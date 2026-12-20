@@ -16,7 +16,12 @@ function menuHarness(appid = 123, window = {}) {
     _owner: { pendingProps: { overview: { appid } } },
     props: { children: items }, type: () => ({ type: Inner }),
   };
-  class Library { render() { return component; } }
+  class Library {
+    render() { return component; }
+    AddToNewCollection() {}
+    AddToFavorites() {}
+    BuildManageSubmenu() {}
+  }
   function find(tree, predicate) {
     if (!tree || typeof tree !== "object") return undefined;
     if (predicate(tree)) return tree;
@@ -26,8 +31,7 @@ function menuHarness(appid = 123, window = {}) {
     }
   }
   const ui = {
-    findModuleByExport: () => ({ factory: function () { /* navigator: */ } }),
-    fakeRenderComponent: () => ({ type: Library }),
+    findVar: (filter) => [Library].find((variable) => filter(variable)),
     findInReactTree: find, findInTree: find,
     Navigation: { Navigate: (route) => { navigated = route; } },
     afterPatch(target, key, callback) {
@@ -46,10 +50,10 @@ function menuHarness(appid = 123, window = {}) {
     require(name) {
       if (name === "@decky/ui") return ui;
       if (name === "react/jsx-runtime") return { jsx: (type, props, key) => ({ type, props, key }) };
-      return {};
+      return { logFrontend: () => {} };
     },
   });
-  const cleanup = module.exports.default(Library).unpatch;
+  const cleanup = module.exports.default();
   new Library().render();
   component.type();
   return {
@@ -183,7 +187,7 @@ test("non-Steam shortcuts get no entry", () => {
   }
 });
 
-function loadLookup(ui) {
+function loadMenu(ui, logs = []) {
   const source = readFileSync(new URL("../../src/patch.tsx", import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -191,42 +195,63 @@ function loadLookup(ui) {
   const module = { exports: {} };
   vm.runInNewContext(outputText, {
     module, exports: module.exports, window: {},
-    require(name) { return name === "@decky/ui" ? { findModuleByExport: () => undefined, ...ui } : {}; },
+    require(name) {
+      if (name === "@decky/ui") return ui;
+      if (name === "react/jsx-runtime") return { jsx: () => ({}) };
+      return { logFrontend: (level, message) => logs.push([level, message]) };
+    },
   });
-  return module.exports.findLibraryContextMenu;
+  return module.exports.default;
 }
 
-class ScopedMenu { render() {} GetTargetApps() {} BuildManageSubmenu() {} }
+class LibraryMenu {
+  render() { return undefined; }
+  AddToNewCollection() {}
+  AddToFavorites() {}
+  BuildManageSubmenu() {}
+}
 
-test("ES-module Steam clients: the menu class is found in Decky's module scopes", () => {
-  class Other { render() {} }
-  const unreadable = { get broken() { throw new ReferenceError("not initialized"); } };
-  const find = loadLookup({
-    moduleScopes: new Map([["library.js", { a: Other, b: 1 }], ["bad.js", unreadable], ["chunk.js", { c: null, d: ScopedMenu }]]),
+test("the menu is the variable with the collection, favorite and manage methods", () => {
+  class Other { render() {} AddToFavorites() {} }
+  const patched = [];
+  const install = loadMenu({
+    findVar: (filter) => [undefined, 1, Other, LibraryMenu].find((variable) => filter(variable)),
+    afterPatch(target) { patched.push(target); return { unpatch() {} }; },
   });
-  assert.equal(find(), ScopedMenu);
+  install();
+  assert.deepEqual(patched, [LibraryMenu.prototype]);
 });
 
-test("a failing webpack lookup falls back to the module scopes", () => {
-  const find = loadLookup({
-    findModuleByExport() { throw new Error("Steam changed"); },
-    moduleScopes: new Map([["chunk.js", { d: ScopedMenu }]]),
-  });
-  assert.equal(find(), ScopedMenu);
+test("a missing Steam menu leaves plugin initialization available", () => {
+  const logs = [];
+  assert.doesNotThrow(() => loadMenu({ findVar: () => undefined }, logs)()());
+  assert.deepEqual(logs, [["warning", "Game context menu not found; the CreamDeck menu entry is unavailable"]]);
+  assert.doesNotThrow(() => loadMenu({ findVar() { throw new Error("Steam changed"); } })()());
 });
 
-test("the webpack menu is used when both lookups find one", () => {
-  class WebpackMenu { render() {} }
-  const find = loadLookup({
-    findModuleByExport: () => ({ factory: function () { /* navigator: */ } }),
-    fakeRenderComponent: () => ({ type: WebpackMenu }),
-    moduleScopes: new Map([["chunk.js", { d: ScopedMenu }]]),
-  });
-  assert.equal(find(), WebpackMenu);
+test("a menu the patch cannot read still renders as Steam built it", () => {
+  const logs = [];
+  const component = { get props() { throw new Error("new menu layout"); } };
+  class Library extends LibraryMenu { render() { return component; } }
+  const install = loadMenu({
+    findVar: (filter) => [Library].find((variable) => filter(variable)),
+    afterPatch(target, key, callback) {
+      const original = target[key];
+      target[key] = function (...args) { return callback(args, original.apply(this, args)); };
+      return { unpatch() { target[key] = original; } };
+    },
+  }, logs);
+  install();
+  assert.equal(new Library().render(), component);
+  assert.deepEqual(logs, [["warning", "Skip an incompatible game context menu"]]);
 });
 
-test("a subclass of the menu is not taken for the menu", () => {
-  class Derived extends ScopedMenu {}
-  const find = loadLookup({ moduleScopes: new Map([["chunk.js", { d: Derived }]]) });
-  assert.equal(find(), undefined);
+test("one patch that fails to come off does not keep the others on", () => {
+  const logs = [];
+  const install = loadMenu({
+    findVar: (filter) => [LibraryMenu].find((variable) => filter(variable)),
+    afterPatch() { return { unpatch() { throw new Error("already gone"); } }; },
+  }, logs);
+  assert.doesNotThrow(() => install()());
+  assert.deepEqual(logs, [["warning", "Remove a game context menu patch"]]);
 });
