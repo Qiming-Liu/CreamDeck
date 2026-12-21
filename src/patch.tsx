@@ -1,5 +1,7 @@
 import { afterPatch, findInReactTree, findInTree, findVar, MenuItem, Navigation, type Patch } from "@decky/ui";
 
+import { GameGlanceMenuIcon } from "./components/GameGlanceMenuIcon";
+import { LogoMark } from "./components/LogoMark";
 import { logFrontend } from "./utils/backend";
 
 const MENU_ITEM_KEY = "creamdeck";
@@ -57,6 +59,7 @@ const spliceMenuItem = (children: any, appid: number) => {
         Navigation.Navigate(`/creamdeck/${appid}`);
       }}
     >
+      <GameGlanceMenuIcon><LogoMark /></GameGlanceMenuIcon>
       CreamDeck
     </MenuItem>,
   );

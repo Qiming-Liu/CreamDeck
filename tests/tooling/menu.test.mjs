@@ -49,7 +49,7 @@ function menuHarness(appid = 123, window = {}) {
     module, exports: module.exports, window,
     require(name) {
       if (name === "@decky/ui") return ui;
-      if (name === "react/jsx-runtime") return { jsx: (type, props, key) => ({ type, props, key }) };
+      if (name === "react/jsx-runtime") { const jsx = (type, props, key) => ({ type, props, key }); return { jsx, jsxs: jsx }; }
       return { logFrontend: () => {} };
     },
   });
