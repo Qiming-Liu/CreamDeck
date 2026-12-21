@@ -113,6 +113,22 @@ for (const path of ["render", "refresh", "outer"]) {
     } finally { h.cleanup(); }
   });
 
+  test(`${path}: a copy Game Glance drew under another key is replaced, not doubled`, () => {
+    const h = menuHarness();
+    try {
+      const props = properties();
+      const items = [launch(), props];
+      h[path](items);
+      const [entry] = items.filter(isPlugin);
+      const copy = { ...entry, key: "after-0", props: { ...entry.props, className: "gg-gm-row" } };
+      items.splice(items.indexOf(entry), 1, copy);
+      h[path](items);
+      const own = items.filter((item) => isPlugin(item) || item === copy);
+      assert.equal(own.length, 1);
+      assert.ok(isPlugin(own[0]));
+    } finally { h.cleanup(); }
+  });
+
   test(`${path}: Manage and other submenus never receive an entry`, () => {
     const h = menuHarness();
     try {
