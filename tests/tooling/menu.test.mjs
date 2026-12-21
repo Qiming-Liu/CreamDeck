@@ -98,6 +98,21 @@ for (const path of ["render", "refresh", "outer"]) {
     } finally { h.cleanup(); }
   });
 
+  test(`${path}: a menu without a launch entry (the game page's gear menu) gets one entry`, () => {
+    const h = menuHarness();
+    try {
+      const props = properties();
+      const items = [{ props: { children: "Add to Favorites" } }, props];
+      h[path](items);
+      h[path](items);
+      const entries = items.filter(isPlugin);
+      assert.equal(entries.length, 1);
+      assert.equal(items.indexOf(entries[0]), items.indexOf(props) - 1);
+      entries[0].props.onSelected();
+      assert.match(h.route(), /\/creamdeck\/123$/);
+    } finally { h.cleanup(); }
+  });
+
   test(`${path}: Manage and other submenus never receive an entry`, () => {
     const h = menuHarness();
     try {

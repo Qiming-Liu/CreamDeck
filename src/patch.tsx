@@ -62,14 +62,13 @@ const spliceMenuItem = (children: any, appid: number) => {
   );
 };
 
-// Check if correct menu by looking at the code of the onSelected function.
-// Should be enough to ignore the screenshots and other menus.
+// Steam's game menu is recognized by its Properties entry, which both the library
+// context menu and the game page's gear menu render. The gear menu (also opened by
+// Game Glance) has no launch entry, so the launch entry cannot be used. Submenus
+// such as Manage, screenshots and other menus have no Properties entry.
 const isOpeningAppContextMenu = (items: any) => {
   const menuItems = asMenuItems(items);
-  if (!menuItems) {
-    return false;
-  }
-  return !!findInReactTree(menuItems, (x) => hasOnSelected(x, "launchSource"));
+  return !!menuItems?.some((item) => containsMenuItem(item, APP_PROPERTIES_ITEM));
 };
 
 const handleItemDupes = (items: any) => {
