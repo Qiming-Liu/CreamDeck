@@ -93,6 +93,16 @@ def find_leftover(state):
     return matches[0] if len(matches) == 1 else None
 
 
+def storage_offline(state) -> bool:
+    """Whether a game may only be out of reach, on storage that isn't connected now.
+
+    An older record doesn't say where the game was, so any library out of reach counts.
+    A library removed in Steam's storage settings is no longer waited for."""
+    offline = steam_library.offline_libraries()
+    library = state.get("library")
+    return library in offline if library else bool(offline)
+
+
 class Plugin:
     async def get_game_page(self, app_id: str, target_directory: str | None = None):
         # Local state and maintenance remain available without a network.
@@ -173,7 +183,7 @@ class Plugin:
                                    target_directory: str = "."):
         async with manager.LOCK:
             try:
-                _, directory, state, relative = locate(app_id, target_directory)
+                game, directory, state, relative = locate(app_id, target_directory)
                 checked = manager.validate(directory, unlocker, proxy, proxy_dll)
                 proxy = checked["proxy"]
                 status, _ = manager.integrity(directory, state)
@@ -209,7 +219,8 @@ class Plugin:
 
                 def commit(_after):
                     install_state.set_installed(app_id, unlocker, enabled_dlc_ids, proxy, proxy_dll if proxy else None,
-                                                relative, owned, decky.DECKY_PLUGIN_VERSION)
+                                                relative, owned, decky.DECKY_PLUGIN_VERSION,
+                                                steam_library.library_of(game["game_directory"]))
                 await manager.transaction(app_id, directory, mutate, commit)
                 return {"success": True}
             except Exception as error:
@@ -228,13 +239,18 @@ class Plugin:
                 async def mutate(stage):
                     preserved.extend(manager.clean_owned(stage, state))
                 await manager.transaction(app_id, directory, mutate, lambda _: install_state.mark_uninstalled(app_id))
-                return {"success": True, "preserved_files": preserved}
+                return {"success": True, "preserved_files": preserved,
+                        "launch_overrides": install_state.launch_overrides(app_id)}
             except Exception as error:
                 return failure(error)
 
     @plugin_log.user_action(decky.logger, describe_uninstall)
     async def uninstall_dlc_unlocker(self, app_id: str):
         return await self._remove(app_id)
+
+    async def record_launch_override(self, app_id: str, dll: str, added: bool):
+        """The page added a DLL override to Steam's launch options, or took one out."""
+        install_state.record_launch_override(app_id, dll, added)
 
     @plugin_log.user_action(decky.logger, lambda app_id: f"Force cleanup of unlocker files for {game_label(app_id)}")
     async def force_cleanup(self, app_id: str):
@@ -255,6 +271,9 @@ class Plugin:
                 if state and state.get("installed") and state.get("files"):
                     directory = await asyncio.to_thread(find_leftover, state)
                 if directory is None:
+                    # Without the record the plugin wouldn't know its own files when the card is back.
+                    if state and state.get("installed") and storage_offline(state):
+                        raise manager.OperationError("storage_offline")
                     install_state.restore(app_id, None)
                     return {"success": True, "files_removed": False}
 
@@ -275,7 +294,8 @@ class Plugin:
                 game = steam_library.find_game(app_id)
                 games.append({"app_id": app_id, "name": game["name"] if game else None,
                               "unlocker": state["unlocker"], "proxy": state["proxy"],
-                              "dlc_count": len(state["enabled_dlc_ids"])})
+                              "dlc_count": len(state["enabled_dlc_ids"]),
+                              "offline": game is None and storage_offline(state)})
             return sorted(games, key=lambda game: ((game["name"] or "").casefold(), game["app_id"]))
         try:
             return {"success": True, "games": await asyncio.to_thread(collect)}

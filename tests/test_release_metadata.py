@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import traceback
 import types
 import unittest
 
@@ -30,7 +31,8 @@ async def asynchronous():
         code = compile_release(source, 'py_modules/example.py')
         def check_metadata(value):
             self.assertEqual(value.co_filename, 'py_modules/example.py')
-            self.assertEqual(value.co_linetable, b'')
+            # No source positions, but a valid table: tracebacks must still format.
+            self.assertTrue(all(line is None for _, _, line in value.co_lines()))
             for constant in value.co_consts:
                 if isinstance(constant, types.CodeType):
                     check_metadata(constant)
@@ -44,8 +46,13 @@ async def asynchronous():
         self.assertIsNone(example.__doc__)
         self.assertIsNone(example.check.__doc__)
         self.assertTrue(example.check(True))
-        with self.assertRaisesRegex(AssertionError, 'required runtime check'):
+        try:
             example.check(False)
+        except AssertionError as error:  # assertRaises would drop the traceback
+            formatted = ''.join(traceback.format_exception(error))
+        else:
+            self.fail('the runtime check did not run')
+        self.assertIn('AssertionError: required runtime check', formatted)
 
     def test_packed_entry_and_sourceless_package_import_and_traceback(self):
         with tempfile.TemporaryDirectory() as temporary:

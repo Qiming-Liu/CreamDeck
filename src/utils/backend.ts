@@ -53,6 +53,8 @@ export interface OperationResult {
   error?: string;
   error_code?: string;
   preserved_files?: string[];
+  // After an uninstall: the DLL overrides CreamDeck added to the launch options.
+  launch_overrides?: string[];
   bitness?: number;
 }
 
@@ -80,6 +82,9 @@ export const uninstallDlcUnlocker = callable<[app_id: string], OperationResult>(
   "uninstall_dlc_unlocker",
 );
 
+// Kept so an uninstall takes back only the overrides CreamDeck added itself.
+export const recordLaunchOverride = callable<[app_id: string, dll: string, added: boolean], void>("record_launch_override");
+
 export const forceCleanup = callable<[app_id: string], OperationResult>("force_cleanup");
 
 export interface InstalledGame {
@@ -88,6 +93,8 @@ export interface InstalledGame {
   unlocker: string;
   proxy: boolean;
   dlc_count: number;
+  // Not in reach, but its storage (an SD card) isn't connected either.
+  offline: boolean;
 }
 
 export const listInstalledGames = callable<[], OperationResult & { games?: InstalledGame[] }>("list_installed_games");

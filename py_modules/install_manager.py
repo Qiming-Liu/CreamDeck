@@ -406,8 +406,8 @@ def file_report(directory: str, state: dict) -> list[dict]:
         except OperationError:
             return []
     actual = snapshot(directory)
-    backups_ok = all(actual.get(backup) == expected[backup]
-                     for backup in API_DLLS.values() if backup in expected)
+    backups_ok = all(actual.get(backup) == expected[backup] or _replaced(actual, expected, dll)
+                     for dll, backup in API_DLLS.items() if backup in expected)
     rows = []
     for name in sorted(expected):
         status = "same" if actual.get(name) == expected[name] else "missing" if name not in actual else "modified"
@@ -416,7 +416,10 @@ def file_report(directory: str, state: dict) -> list[dict]:
             action = "blocked"
         elif role == "backup":
             dll = next(dll for dll, backup in API_DLLS.items() if backup == name)
-            action = "restore" if actual.get(dll) in (None, expected.get(dll)) else "delete"
+            if status != "same":
+                action = "none" if status == "missing" else "keep"
+            else:
+                action = "restore" if actual.get(dll) in (None, expected.get(dll)) else "delete"
         elif role == "dll" and API_DLLS[name] in expected:
             action = "restore" if status != "modified" else "keep"
         else:
@@ -427,6 +430,11 @@ def file_report(directory: str, state: dict) -> list[dict]:
         if name in actual:
             rows.append({"name": name, "role": "config", "status": "foreign", "action": "keep"})
     return rows
+
+
+def _replaced(actual: dict, expected: dict, dll: str) -> bool:
+    """Whether the game has a DLL again that isn't ours, as after Steam verified its files."""
+    return dll in expected and dll in actual and actual[dll] != expected[dll]
 
 
 def clean_owned(directory: str, state: dict) -> list[str]:
@@ -444,8 +452,11 @@ def clean_owned(directory: str, state: dict) -> list[str]:
             if backup not in expected:
                 continue
             if actual.get(backup) != expected[backup]:
-                raise OperationError("backup_changed")
-            if actual.get(name) in (None, expected.get(name)):
+                # Without the backup our DLL can't be undone here, but Steam may have done it.
+                if not _replaced(actual, expected, name):
+                    raise OperationError("backup_changed")
+                preserved += [kept for kept in (name, backup) if kept in actual]
+            elif actual.get(name) in (None, expected.get(name)):
                 os.replace(Path(directory, backup), Path(directory, name))
             else:
                 # Steam has replaced the DLL; its current copy takes precedence.

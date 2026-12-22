@@ -9,7 +9,7 @@ import { useGamePage } from "../hooks/useGamePage";
 import { useUpdateInfo } from "../hooks/useUpdateInfo";
 import { useAppDetails, useWineDllOverride } from "../hooks/useWineDllOverride";
 import { setWineDllOverride } from "../utils/wineDllOverride";
-import { installDlcUnlocker, logUserAction, uninstallDlcUnlocker } from "../utils/backend";
+import { installDlcUnlocker, logUserAction, recordLaunchOverride, uninstallDlcUnlocker } from "../utils/backend";
 import { useTranslations } from "../utils/i18n";
 import AboutTab from "./AboutTab";
 import DlcTab from "./DlcTab";
@@ -69,14 +69,13 @@ export default function CreamDeckPage({ appId }: { appId: string | null }) {
     showModal(<ConfirmModal strTitle={t.uninstall} strDescription={t.uninstallConfirm}
       strOKButtonText={t.uninstall} strCancelButtonText={t.cancel} bDestructiveWarning
       onOK={async () => {
-        const proxyDll = page?.proxy_dll;
         const outcome = await game.action(() => uninstallDlcUnlocker(appId));
         if (!outcome) return;
         if (!outcome.ok) { notify(t.toastFailed(name), outcome.refreshFailed ? t.toastRefreshFailed : outcome.error); return; }
         const kept = outcome.result.preserved_files?.length ?? 0;
         notify(t.toastUninstalled(name), kept ? t.toastKept(kept) : t.toastRestored);
         // The proxy DLL is gone, so take back the DLL override this plugin added for it.
-        if (proxyDll) await removeLaunchOverride(proxyDll);
+        for (const dll of outcome.result.launch_overrides ?? []) await removeLaunchOverride(dll);
       }} />, window);
   };
 
@@ -88,6 +87,7 @@ export default function CreamDeckPage({ appId }: { appId: string | null }) {
       if (!result) throw new Error("Steam did not return the launch options");
       details.setOptions(result.launchOptions);
       logUserAction(action);
+      await recordLaunchOverride(appId ?? "", proxyDll, false);
     } catch (error) {
       logUserAction(action, error);
       notify(t.launchOption, t.launchRemoveFailed(proxyDll));

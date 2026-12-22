@@ -94,7 +94,14 @@ export default function QuickAccessPanel() {
           const style = { display: "flex", alignItems: "center", gap: 10, padding: "10px 2px", borderTop: `1px solid ${C.line}`,
             borderBottom: last ? `1px solid ${C.line}` : undefined } as const;
           const meta = <div style={{ fontSize: 11, color: C.muted }}>
-            {game.name ? t.gameMeta(unlockerLabel(game.unlocker), game.proxy ? t.proxy : t.direct, game.dlc_count) : t.notInLibrary}</div>;
+            {game.name ? t.gameMeta(unlockerLabel(game.unlocker), game.proxy ? t.proxy : t.direct, game.dlc_count)
+              : game.offline ? t.storageOffline : t.notInLibrary}</div>;
+          // Nothing to clear yet: the game is back once its storage is.
+          if (!game.name && game.offline) return <Focusable key={game.app_id} role="listitem" className="cd-focus" style={style}
+            onActivate={() => toaster.toast({ title: t.appId(game.app_id), body: t.operationError("storage_offline"), duration: 5000 })}>
+            <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={{ fontSize: 14, color: C.secondary }}>{t.appId(game.app_id)}</div>{meta}</div>
+          </Focusable>;
           if (!game.name) return <Focusable key={game.app_id} role="listitem" className="cd-focus" style={style}
             aria-label={`${t.removeLeftover} ${t.appId(game.app_id)}`} onActivate={() => remove(game.app_id)}>
             <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>

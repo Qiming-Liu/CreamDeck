@@ -33,16 +33,15 @@ def _steam_root() -> Optional[str]:
     return None
 
 
-def _library_folders() -> list[str]:
-    """Returns every steamapps folder (default + any additional Steam library, e.g. on an SD card)."""
+def _named_folders() -> list[str]:
+    """Every steamapps folder Steam knows (default + any additional library, e.g. on an SD card),
+    also one whose storage isn't connected: Steam keeps those in its list."""
     root = _steam_root()
     if root is None:
         return []
 
-    folders: list[str] = []
     default_steamapps = os.path.join(root, "steamapps")
-    if os.path.isdir(default_steamapps):
-        folders.append(default_steamapps)
+    folders = [default_steamapps]
 
     library_folders_vdf = os.path.join(default_steamapps, "libraryfolders.vdf")
     if os.path.isfile(library_folders_vdf):
@@ -57,9 +56,24 @@ def _library_folders() -> list[str]:
                 if not raw_path:
                     continue
                 steamapps_path = os.path.join(raw_path, "steamapps")
-                if os.path.isdir(steamapps_path) and steamapps_path not in folders:
+                if steamapps_path not in folders:
                     folders.append(steamapps_path)
     return folders
+
+
+def _library_folders() -> list[str]:
+    """The steamapps folders that can be read now."""
+    return [folder for folder in _named_folders() if os.path.isdir(folder)]
+
+
+def offline_libraries() -> list[str]:
+    """The steamapps folders of libraries whose storage isn't connected."""
+    return [folder for folder in _named_folders() if not os.path.isdir(folder)]
+
+
+def library_of(game_directory: str) -> str:
+    """The steamapps folder a game lies in: <steamapps>/common/<game>."""
+    return os.path.dirname(os.path.dirname(game_directory))
 
 
 def leftover_directories() -> list[str]:

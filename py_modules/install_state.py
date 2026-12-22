@@ -35,6 +35,8 @@ class InstallState(TypedDict):
     target_directory: str
     files: dict[str, str]
     resource_version: str
+    # The steamapps folder the game was in; "" in records from before it was kept.
+    library: str
 
 
 def _store_path() -> str:
@@ -47,6 +49,7 @@ def valid_state(value) -> bool:
             and (value.get("proxy_dll") is None or isinstance(value.get("proxy_dll"), str))
             and isinstance(value.get("target_directory", ""), str)
             and isinstance(value.get("resource_version", ""), str)
+            and isinstance(value.get("library", ""), str)
             and isinstance(value.get("enabled_dlc_ids"), list)
             and all(isinstance(x, str) for x in value["enabled_dlc_ids"])
             and isinstance(value.get("files", {}), dict)
@@ -69,6 +72,39 @@ def _load() -> dict[str, InstallState]:
             os.replace(path, f"{path}.corrupt-{time.time_ns()}")
         decky.logger.warning(f"Preserved damaged install state: {error}")
         return {}
+
+
+def _overrides_path() -> str:
+    return os.path.join(decky.DECKY_PLUGIN_SETTINGS_DIR, "launch_overrides.json")
+
+
+def _load_overrides() -> dict[str, list[str]]:
+    try:
+        with open(_overrides_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return {app_id: [dll for dll in dlls if isinstance(dll, str)]
+                for app_id, dlls in data.items() if isinstance(dlls, list)}
+    except (ValueError, OSError, AttributeError):
+        return {}
+
+
+def launch_overrides(app_id: str) -> list[str]:
+    """The DLL overrides CreamDeck itself put in a game's launch options. One the player
+    or another mod had there already is not among them, so an uninstall leaves it."""
+    with _lock:
+        return _load_overrides().get(app_id, [])
+
+
+def record_launch_override(app_id: str, dll: str, added: bool) -> None:
+    with _lock:
+        data = _load_overrides()
+        dlls = [name for name in data.get(app_id, []) if name != dll] + ([dll] if added else [])
+        if dlls == data.get(app_id, []):
+            return
+        data.pop(app_id, None)
+        if dlls:
+            data[app_id] = dlls
+        write_json(_overrides_path(), data)
 
 
 def _save(data: dict[str, InstallState]) -> None:
@@ -104,6 +140,7 @@ def set_installed(
     target_directory: str = "",
     files: Optional[dict[str, str]] = None,
     resource_version: str = "",
+    library: str = "",
 ) -> None:
     state = InstallState(
         installed=True,
@@ -114,6 +151,7 @@ def set_installed(
         target_directory=target_directory,
         files=files or {},
         resource_version=resource_version,
+        library=library,
     )
     restore(app_id, state)
 

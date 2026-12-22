@@ -487,6 +487,18 @@ class InstallStateTest(unittest.TestCase):
         self.assertFalse(state["installed"])
         self.assertEqual(state["enabled_dlc_ids"], ["123"])
 
+    def test_remembers_only_the_launch_overrides_it_added(self):
+        import install_state
+
+        self.assertEqual(install_state.launch_overrides("632360"), [])
+        install_state.record_launch_override("632360", "version", False)
+        install_state.record_launch_override("632360", "version", True)
+        install_state.record_launch_override("632360", "version", True)
+        install_state.record_launch_override("10", "winmm", True)
+        self.assertEqual(install_state.launch_overrides("632360"), ["version"])
+        install_state.record_launch_override("632360", "version", False)
+        self.assertEqual((install_state.launch_overrides("632360"), install_state.launch_overrides("10")), ([], ["winmm"]))
+
 
 if __name__ == "__main__":
     unittest.main()

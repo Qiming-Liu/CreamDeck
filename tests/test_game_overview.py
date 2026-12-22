@@ -72,12 +72,34 @@ class FileReportTest(unittest.IsolatedAsyncioTestCase):
         result = await main.Plugin().uninstall_dlc_unlocker("10")
         self.assertEqual(result["error_code"], "backup_changed")
 
+    async def test_uninstalls_without_the_backup_once_steam_restored_the_dll(self):
+        for damage in (lambda path: path.unlink(), lambda path: path.write_bytes(b"tampered backup")):
+            await self.install()
+            damage(self.game / "steam_api64_o.dll")
+            (self.game / "steam_api64.dll").write_bytes(b"restored by Steam")
+            rows = self.report()
+            self.assertEqual(rows["steam_api64.dll"]["action"], "keep")
+            self.assertIn(rows["steam_api64_o.dll"]["action"], ("none", "keep"))
+            result = await main.Plugin().uninstall_dlc_unlocker("10")
+            self.assertTrue(result["success"], result)
+            self.assertEqual(sorted(result["preserved_files"]),
+                             sorted(name for name, row in rows.items() if row["action"] == "keep"))
+            self.assertEqual((self.game / "steam_api64.dll").read_bytes(), b"restored by Steam")
+            self.assertFalse((self.game / "cream_api.ini").exists())
+            self.assertFalse(install_state.get_state("10")["installed"])
+            (self.game / "steam_api64_o.dll").unlink(missing_ok=True)
+
     async def test_proxy_install_lists_proxy_files_for_deletion(self):
         await self.install(proxy=True)
         rows = self.report()
         self.assertEqual(rows["version.dll"]["role"], "proxy")
         self.assertEqual({row["action"] for row in rows.values()}, {"delete"})
         self.assertNotIn("steam_api64.dll", rows)
+        # Only an override CreamDeck added is taken back.
+        self.assertEqual((await main.Plugin().uninstall_dlc_unlocker("10"))["launch_overrides"], [])
+        await self.install(proxy=True)
+        await main.Plugin().record_launch_override("10", "version", True)
+        self.assertEqual((await main.Plugin().uninstall_dlc_unlocker("10"))["launch_overrides"], ["version"])
 
     async def test_external_files_are_listed_but_not_owned(self):
         (self.game / "steam_api64.dll").write_bytes(b"other tool DLL")
@@ -109,12 +131,13 @@ class InstalledGamesTest(unittest.IsolatedAsyncioTestCase):
         def find(app_id):
             return {"name": "Alpha"} if app_id == "1" else None
 
-        with patch("main.steam_library.find_game", side_effect=find), patch("main.manager.snapshot") as snapshot:
+        with patch("main.steam_library.find_game", side_effect=find), patch("main.manager.snapshot") as snapshot, \
+                patch("main.steam_library.offline_libraries", return_value=[]):
             result = await main.Plugin().list_installed_games()
         snapshot.assert_not_called()
         self.assertEqual(result["games"], [
-            {"app_id": "2", "name": None, "unlocker": "smokeapi", "proxy": True, "dlc_count": 1},
-            {"app_id": "1", "name": "Alpha", "unlocker": "creamapi", "proxy": False, "dlc_count": 2},
+            {"app_id": "2", "name": None, "unlocker": "smokeapi", "proxy": True, "dlc_count": 1, "offline": False},
+            {"app_id": "1", "name": "Alpha", "unlocker": "creamapi", "proxy": False, "dlc_count": 2, "offline": False},
         ])
 
 
@@ -125,11 +148,13 @@ class RemoveLeftoverTest(unittest.IsolatedAsyncioTestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.library = Path(self.temporary.name, "steamapps")
+        self.card = str(Path(self.temporary.name, "card", "steamapps"))
+        os.makedirs(self.card)
         for name in ("Gone", "Kept"):
             (self.library / "common" / name).mkdir(parents=True)
         (self.library / "appmanifest_2.acf").write_text('"AppState"\n{\n\t"installdir"\t\t"Kept"\n}\n')
         for patcher in (patch.object(decky, "DECKY_PLUGIN_SETTINGS_DIR", str(Path(self.temporary.name, "settings"))),
-                        patch("main.steam_library._library_folders", return_value=[str(self.library)]),
+                        patch("main.steam_library._named_folders", return_value=[str(self.library), self.card]),
                         patch("main.steam_library.find_game", return_value=None)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -160,6 +185,17 @@ class RemoveLeftoverTest(unittest.IsolatedAsyncioTestCase):
         for folder in (directory, claimed):
             self.assertEqual(sorted(os.listdir(folder)), ["cream_api.ini", "save.dat", "version.dll"])
         self.assertIsNone(install_state.get_state("1"))
+
+    async def test_a_game_on_storage_that_is_not_connected_keeps_its_record(self):
+        os.rmdir(self.card)
+        # An older record doesn't say which library the game was in.
+        for library, waits in ((self.card, True), ("", True), (str(self.library), False)):
+            install_state.set_installed("1", "creamapi", ["5"], files={"cream_api.ini": "x"}, library=library)
+            listed = await main.Plugin().list_installed_games()
+            self.assertEqual(listed["games"][0]["offline"], waits)
+            result = await main.Plugin().remove_leftover("1")
+            self.assertEqual(result.get("error_code"), "storage_offline" if waits else None)
+            self.assertEqual(install_state.get_state("1") is None, not waits)
 
     async def test_refuses_a_game_that_is_back_in_the_library(self):
         directory = self.install("Gone")

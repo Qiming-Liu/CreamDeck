@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { logFrontend, logUserAction } from "../utils/backend";
+import { logFrontend, logUserAction, recordLaunchOverride } from "../utils/backend";
 import { inspectWineDllOverride, setWineDllOverride } from "../utils/wineDllOverride";
 
 export interface AppDetailsState {
@@ -79,6 +79,7 @@ export function useWineDllOverride(appId: number, proxyDll: string, active: bool
       }
       details.setOptions(result.launchOptions);
       logUserAction(action);
+      if (!enabled || result.applied) await recordLaunchOverride(String(appId), proxyDll, enabled);
     } catch (error) {
       logUserAction(action, error);
       setError("write");
