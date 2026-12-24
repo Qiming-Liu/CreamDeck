@@ -256,7 +256,13 @@ async def _dlc_name(dlc_id: str) -> str:
     return name or dlc_id
 
 
+# When get_app_info stops looking up names, within get_page's 25 seconds. A DLC without
+# a name shows its id; the names found so far are cached for the next refresh.
+NAMES_DEADLINE = 20
+
+
 async def get_app_info(app_id: str, branch: str = "public", build_id: int = 0, force: bool = False) -> Optional[AppInfo]:
+    started = time.monotonic()
     # A depot list can contain just a soundtrack even though the game has
     # ownership-only expansions. Always supplement it with the store catalog.
     app_data, store_dlc_ids = await asyncio.gather(
@@ -293,18 +299,23 @@ async def get_app_info(app_id: str, branch: str = "public", build_id: int = 0, f
 
     limit = asyncio.Semaphore(4)
 
-    async def describe(dlc_id):
+    names: dict[str, str] = {}
+
+    async def find_name(dlc_id):
         async with limit:
             try:
-                name = await asyncio.wait_for(_dlc_name(dlc_id), timeout=4)
+                names[dlc_id] = await asyncio.wait_for(_dlc_name(dlc_id), timeout=4)
             except asyncio.TimeoutError:
-                name = dlc_id
-            return DlcInfo(
-                id=dlc_id,
-                name=name,
-                has_depot=True if dlc_id in depot_dlc_ids else False if complete_depots else None,
-            )
-    dlcs = await asyncio.gather(*(describe(i) for i in sorted(dlc_ids, key=int)))
+                pass
+
+    try:
+        await asyncio.wait_for(asyncio.gather(*map(find_name, dlc_ids)),
+                               timeout=max(1, NAMES_DEADLINE - (time.monotonic() - started)))
+    except asyncio.TimeoutError:
+        decky.logger.info(f"Found {len(names)} of {len(dlc_ids)} DLC names for {app_id} in time")
+    dlcs = [DlcInfo(id=dlc_id, name=names.get(dlc_id, dlc_id),
+                    has_depot=True if dlc_id in depot_dlc_ids else False if complete_depots else None)
+            for dlc_id in sorted(dlc_ids, key=int)]
     return AppInfo(app_id=app_id, name=name, dlcs=dlcs, updated_at=updated_at,
                    stale=time.time() - updated_at >= 600)
 

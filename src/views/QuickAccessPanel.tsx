@@ -63,12 +63,13 @@ export default function QuickAccessPanel() {
   }, [visible]);
 
   // A game Steam no longer has can't be opened; the only thing left to do is clear it away.
-  const remove = (appId: string) => showModal(<ConfirmModal strTitle={t.removeLeftoverTitle(appId)}
-    strDescription={t.removeLeftoverConfirm} strOKButtonText={t.removeLeftover} strCancelButtonText={t.cancel}
+  // With its storage not connected it may only be out of reach, so the question says so.
+  const remove = (appId: string, offline: boolean) => showModal(<ConfirmModal strTitle={t.removeLeftoverTitle(appId)}
+    strDescription={offline ? t.removeOfflineConfirm : t.removeLeftoverConfirm} strOKButtonText={t.removeLeftover} strCancelButtonText={t.cancel}
     bDestructiveWarning onOK={async () => {
       const notify = (title: string, body: string) => toaster.toast({ title, body, duration: 5000 });
       try {
-        const result = await removeLeftover(appId);
+        const result = await removeLeftover(appId, offline);
         if (!result.success) { notify(t.toastFailed(t.appId(appId)), t.operationError(result.error_code)); return; }
         notify(t.toastLeftoverRemoved(appId), result.files_removed ? t.toastLeftoverFiles : t.toastLeftoverRecord);
         setGames(current => current?.filter(game => game.app_id !== appId));
@@ -96,14 +97,8 @@ export default function QuickAccessPanel() {
           const meta = <div style={{ fontSize: 11, color: C.muted }}>
             {game.name ? t.gameMeta(unlockerLabel(game.unlocker), game.proxy ? t.proxy : t.direct, game.dlc_count)
               : game.offline ? t.storageOffline : t.notInLibrary}</div>;
-          // Nothing to clear yet: the game is back once its storage is.
-          if (!game.name && game.offline) return <Focusable key={game.app_id} role="listitem" className="cd-focus" style={style}
-            onActivate={() => toaster.toast({ title: t.appId(game.app_id), body: t.operationError("storage_offline"), duration: 5000 })}>
-            <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-              <div style={{ fontSize: 14, color: C.secondary }}>{t.appId(game.app_id)}</div>{meta}</div>
-          </Focusable>;
           if (!game.name) return <Focusable key={game.app_id} role="listitem" className="cd-focus" style={style}
-            aria-label={`${t.removeLeftover} ${t.appId(game.app_id)}`} onActivate={() => remove(game.app_id)}>
+            aria-label={`${t.removeLeftover} ${t.appId(game.app_id)}`} onActivate={() => remove(game.app_id, game.offline)}>
             <div style={{ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
               <div style={{ fontSize: 14, color: C.secondary }}>{t.appId(game.app_id)}</div>{meta}</div>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, color: C.red }}>

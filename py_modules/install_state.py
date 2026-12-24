@@ -107,6 +107,15 @@ def record_launch_override(app_id: str, dll: str, added: bool) -> None:
         write_json(_overrides_path(), data)
 
 
+def adopt_launch_override(app_id: str) -> None:
+    """Up to 1.0.9 a proxy install added its override without noting it here. Such a
+    record has no ``library``; note the override before the record is replaced."""
+    with _lock:
+        state = get_state(app_id)
+        if state and state["installed"] and state["proxy"] and state.get("proxy_dll") and "library" not in state:
+            record_launch_override(app_id, state["proxy_dll"], True)
+
+
 def _save(data: dict[str, InstallState]) -> None:
     write_json(_store_path(), data)
 

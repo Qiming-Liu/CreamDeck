@@ -76,7 +76,7 @@ def locate(app_id, relative=None):
 
 
 def find_leftover(state):
-    """The folder an uninstalled game left behind, known by the recorded files.
+    """The folder an uninstalled game left behind, and its record with the files in it.
 
     Steam's manifest is gone, so the folder is found by content: an unclaimed
     folder whose unlocker files all match the record. Anything less certain
@@ -86,9 +86,10 @@ def find_leftover(state):
     for folder in steam_library.leftover_directories():
         try:
             directory = manager.target(folder, state.get("target_directory") or ".")
-            if manager.integrity(directory, state)[0] == "healthy":
-                matches.append(directory)
-        except manager.OperationError:
+            found = {**state, "files": state.get("files") or manager.legacy_files(directory, state)}
+            if manager.is_leftover(directory, found):
+                matches.append((directory, found))
+        except (manager.OperationError, OSError):
             continue
     return matches[0] if len(matches) == 1 else None
 
@@ -96,11 +97,12 @@ def find_leftover(state):
 def storage_offline(state) -> bool:
     """Whether a game may only be out of reach, on storage that isn't connected now.
 
-    An older record doesn't say where the game was, so any library out of reach counts.
+    An older record doesn't say where the game was, so any library out of reach counts,
+    unless the game's files turn up in one that is connected.
     A library removed in Steam's storage settings is no longer waited for."""
     offline = steam_library.offline_libraries()
     library = state.get("library")
-    return library in offline if library else bool(offline)
+    return library in offline if library else bool(offline) and find_leftover(state) is None
 
 
 class Plugin:
@@ -217,6 +219,8 @@ class Plugin:
                     after = manager.snapshot(stage)
                     owned.update({name: value for name, value in after.items() if clean.get(name) != value})
 
+                install_state.adopt_launch_override(app_id)
+
                 def commit(_after):
                     install_state.set_installed(app_id, unlocker, enabled_dlc_ids, proxy, proxy_dll if proxy else None,
                                                 relative, owned, decky.DECKY_PLUGIN_VERSION,
@@ -238,6 +242,7 @@ class Plugin:
 
                 async def mutate(stage):
                     preserved.extend(manager.clean_owned(stage, state))
+                install_state.adopt_launch_override(app_id)
                 await manager.transaction(app_id, directory, mutate, lambda _: install_state.mark_uninstalled(app_id))
                 return {"success": True, "preserved_files": preserved,
                         "launch_overrides": install_state.launch_overrides(app_id)}
@@ -256,10 +261,11 @@ class Plugin:
     async def force_cleanup(self, app_id: str):
         return await self._remove(app_id)
 
-    @plugin_log.user_action(decky.logger, lambda app_id: f"Remove the leftovers of uninstalled app {app_id}")
-    async def remove_leftover(self, app_id: str):
+    @plugin_log.user_action(decky.logger, lambda app_id, *_: f"Remove the leftovers of uninstalled app {app_id}")
+    async def remove_leftover(self, app_id: str, anyway: bool = False):
         """Forget a game Steam no longer has, deleting its unlocker files when the
-        folder is still there and they are unchanged."""
+        folder is still there and they are unchanged. ``anyway`` also forgets one
+        that may be on storage that isn't connected."""
         async with manager.LOCK:
             try:
                 if not isinstance(app_id, str) or not app_id.isdigit():
@@ -267,25 +273,27 @@ class Plugin:
                 if steam_library.find_game(app_id) is not None:
                     raise manager.OperationError("game_in_library")
                 state = install_state.get_state(app_id)
-                directory = None
-                if state and state.get("installed") and state.get("files"):
-                    directory = await asyncio.to_thread(find_leftover, state)
-                if directory is None:
+                leftover = None
+                if state and state.get("installed"):
+                    leftover = await asyncio.to_thread(find_leftover, state)
+                if leftover is None:
                     # Without the record the plugin wouldn't know its own files when the card is back.
-                    if state and state.get("installed") and storage_offline(state):
+                    if not anyway and state and state.get("installed") and storage_offline(state):
                         raise manager.OperationError("storage_offline")
                     install_state.restore(app_id, None)
                     return {"success": True, "files_removed": False}
 
+                directory, found = leftover
+
                 async def mutate(stage):
-                    manager.clean_owned(stage, state)
+                    manager.clean_leftover(stage, found)
                 await manager.transaction(app_id, directory, mutate, lambda _: install_state.restore(app_id, None))
                 return {"success": True, "files_removed": True}
             except Exception as error:
                 return failure(error)
 
     async def list_installed_games(self):
-        """Read-only summary of recorded installations; never locks, recovers or hashes."""
+        """Read-only summary of recorded installations; never locks or recovers."""
         def collect():
             games = []
             for app_id, state in install_state.all_states().items():

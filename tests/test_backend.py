@@ -5,6 +5,7 @@ docstring). Run with: `python -m unittest discover -s tests -v` from decky/.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import tempfile
@@ -308,6 +309,31 @@ class SteamCmdDlcFallbackTest(unittest.IsolatedAsyncioTestCase):
 
         by_id = {dlc["id"]: dlc["has_depot"] for dlc in info["dlcs"]}
         self.assertEqual(by_id, {"111": True, "222": False})
+
+    async def test_slow_names_do_not_lose_the_dlc_list(self):
+        import steamcmd
+
+        async def name(dlc_id):
+            await asyncio.sleep(0 if dlc_id == "111" else 60)
+            return "Named DLC"
+
+        game_data = {"common": {"name": "Some Game"}, "extended": {"listofdlc": "111,222"}}
+        with patch("steamcmd.steamcmd_webapi.query", AsyncMock(return_value=game_data)), patch(
+            "steamcmd.steam_store_api.get_dlc_ids", AsyncMock(return_value=[])
+        ), patch("steamcmd._dlc_name", side_effect=name), patch.object(steamcmd, "NAMES_DEADLINE", 0, create=True):
+            info = await asyncio.wait_for(steamcmd.get_app_info("632360"), 3)
+        self.assertEqual([(dlc["id"], dlc["name"]) for dlc in info["dlcs"]], [("111", "Named DLC"), ("222", "222")])
+
+    def test_a_dropped_connection_is_a_failed_query(self):
+        import http.client
+        import steam_store_api
+        import steamcmd_webapi
+
+        for error in (ConnectionResetError("reset"), http.client.IncompleteRead(b"")):
+            for module in (steamcmd_webapi, steam_store_api):
+                with patch.object(module.urllib.request, "urlopen", side_effect=error), \
+                        patch.object(module, "get_ssl_context", return_value=None):
+                    self.assertIsNone(module._fetch("10"))
 
 
 class ForceCleanupTest(unittest.IsolatedAsyncioTestCase):

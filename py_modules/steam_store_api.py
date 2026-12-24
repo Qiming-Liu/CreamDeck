@@ -12,10 +12,10 @@ nonempty but incomplete depot-derived list.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import time
-import urllib.error
 import urllib.request
 from typing import Optional
 
@@ -44,8 +44,8 @@ def _fetch(app_id: str) -> Optional[list[str]]:
         with urllib.request.urlopen(
             _API_URL.format(app_id=app_id), timeout=15, context=get_ssl_context()
         ) as response:
-            body = json.loads(response.read())
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
+            body = json.loads(response.read()) or {}  # "null" when rate limited
+    except (OSError, http.client.HTTPException, ValueError) as e:
         decky.logger.info(f"[Store API] Query failed for {app_id}: {e}")
         return None
 

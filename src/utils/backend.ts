@@ -99,8 +99,9 @@ export interface InstalledGame {
 
 export const listInstalledGames = callable<[], OperationResult & { games?: InstalledGame[] }>("list_installed_games");
 // For a game Steam no longer has: drops the record and, when its folder is still
-// there with unchanged unlocker files, deletes those too.
-export const removeLeftover = callable<[app_id: string], OperationResult & { files_removed?: boolean }>("remove_leftover");
+// there with unchanged unlocker files, deletes those too. `anyway` also drops the
+// record of a game that may be on storage that isn't connected.
+export const removeLeftover = callable<[app_id: string, anyway: boolean], OperationResult & { files_removed?: boolean }>("remove_leftover");
 export interface LogEntry {
   time: string;
   level: string;

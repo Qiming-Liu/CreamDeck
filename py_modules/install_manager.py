@@ -471,3 +471,22 @@ def clean_owned(directory: str, state: dict) -> list[str]:
         else:
             preserved.append(name)
     return preserved
+
+
+def is_leftover(directory: str, state: dict) -> bool:
+    """Whether the folder of an uninstalled game still holds our files, unchanged.
+    Steam deletes our DLL there, as it bears the name of the game's own, but not its backup."""
+    files = state["files"]
+    _, changed = integrity(directory, state)
+    return bool(files) and all(API_DLLS.get(name) in files and not os.path.lexists(Path(directory, name))
+                               for name in changed)
+
+
+def clean_leftover(directory: str, state: dict) -> None:
+    """clean_owned for an uninstalled game: where Steam deleted the DLL, its backup goes too."""
+    files = dict(state["files"])
+    for dll, backup in API_DLLS.items():
+        if dll in files and backup in files and not os.path.lexists(Path(directory, dll)):
+            Path(directory, backup).unlink()
+            del files[dll], files[backup]
+    clean_owned(directory, {**state, "files": files})

@@ -101,6 +101,18 @@ class FileReportTest(unittest.IsolatedAsyncioTestCase):
         await main.Plugin().record_launch_override("10", "version", True)
         self.assertEqual((await main.Plugin().uninstall_dlc_unlocker("10"))["launch_overrides"], ["version"])
 
+    async def test_an_override_from_1_0_9_is_taken_back_without_a_note(self):
+        for reapply in (False, True):
+            await self.install(proxy=True)
+            old = install_state.get_state("10")
+            del old["library"]
+            install_state.restore("10", old)
+            if reapply:
+                await self.install(proxy=True)
+            result = await main.Plugin().uninstall_dlc_unlocker("10")
+            self.assertEqual(result["launch_overrides"], ["version"])
+            install_state.record_launch_override("10", "version", False)
+
     async def test_external_files_are_listed_but_not_owned(self):
         (self.game / "steam_api64.dll").write_bytes(b"other tool DLL")
         (self.game / "steam_api64_o.dll").write_bytes(b"original")
@@ -184,6 +196,56 @@ class RemoveLeftoverTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"success": True, "files_removed": False})
         for folder in (directory, claimed):
             self.assertEqual(sorted(os.listdir(folder)), ["cream_api.ini", "save.dat", "version.dll"])
+        self.assertIsNone(install_state.get_state("1"))
+
+    def steam_uninstalled(self, folder="Gone"):
+        """A direct install after Steam uninstalled the game: our DLL went with it, the backup stayed."""
+        directory = self.library / "common" / folder
+        files = {"steam_api64.dll": b"unlocker64", "steam_api64_o.dll": b"original game DLL", "cream_api.ini": b"appid = 1"}
+        for name, content in files.items():
+            (directory / name).write_bytes(content)
+        (directory / "save.dat").write_bytes(b"user data")
+        install_state.set_installed("1", "creamapi", ["5"], target_directory=".", files=manager.snapshot(str(directory)))
+        (directory / "steam_api64.dll").unlink()
+        return directory
+
+    async def test_deletes_the_backup_when_steam_deleted_the_dll(self):
+        directory = self.steam_uninstalled()
+        result = await main.Plugin().remove_leftover("1")
+        self.assertEqual(result, {"success": True, "files_removed": True})
+        self.assertEqual(sorted(os.listdir(directory)), ["save.dat"])
+        self.assertIsNone(install_state.get_state("1"))
+
+    async def test_a_changed_backup_or_another_dll_is_left_alone(self):
+        for name in ("steam_api64_o.dll", "steam_api64.dll"):
+            directory = self.steam_uninstalled()
+            (directory / name).write_bytes(b"not ours")
+            before = manager.snapshot(str(directory))
+            result = await main.Plugin().remove_leftover("1")
+            self.assertEqual(result, {"success": True, "files_removed": False})
+            self.assertEqual(manager.snapshot(str(directory)), before)
+
+    async def test_an_old_record_without_file_hashes_is_matched_by_the_bundled_dll(self):
+        bundled = Path(self.temporary.name, "64.dll")
+        bundled.write_bytes(b"proxy")
+        directory = self.install("Gone")
+        install_state.set_installed("1", "creamapi", ["5"], proxy=True, proxy_dll="version")
+        with patch("creamapi._bundled_dlls", return_value=(str(bundled), str(bundled))):
+            result = await main.Plugin().remove_leftover("1")
+        self.assertEqual(result, {"success": True, "files_removed": True})
+        self.assertEqual(sorted(os.listdir(directory)), ["save.dat"])
+
+    async def test_an_old_record_does_not_wait_for_storage_when_its_files_are_here(self):
+        os.rmdir(self.card)
+        self.steam_uninstalled()
+        self.assertFalse((await main.Plugin().list_installed_games())["games"][0]["offline"])
+        self.assertTrue((await main.Plugin().remove_leftover("1"))["files_removed"])
+
+    async def test_a_record_on_absent_storage_can_be_removed_anyway(self):
+        os.rmdir(self.card)
+        install_state.set_installed("1", "creamapi", ["5"], files={"cream_api.ini": "x"}, library=self.card)
+        self.assertEqual((await main.Plugin().remove_leftover("1", False))["error_code"], "storage_offline")
+        self.assertEqual(await main.Plugin().remove_leftover("1", True), {"success": True, "files_removed": False})
         self.assertIsNone(install_state.get_state("1"))
 
     async def test_a_game_on_storage_that_is_not_connected_keeps_its_record(self):
