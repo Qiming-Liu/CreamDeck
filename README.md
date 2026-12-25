@@ -5,6 +5,7 @@ English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 ![CreamDeck](docs/cover.png)
 
 [![Release](https://img.shields.io/github/v/release/Qiming-Liu/CreamDeck?label=release)](https://github.com/Qiming-Liu/CreamDeck/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Qiming-Liu/CreamDeck/total?label=downloads)](https://github.com/Qiming-Liu/CreamDeck/releases)
 [![License: GPL 3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](./LICENSE)
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for
