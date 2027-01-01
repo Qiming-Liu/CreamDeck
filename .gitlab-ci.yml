@@ -41,9 +41,11 @@ frontend:
     - pnpm exec tsc --noEmit
     - pnpm run test:tooling
     - pnpm run build
+    # The obfuscated bundle for release ZIPs; packaging itself needs no Node.
+    - mkdir -p release && node scripts/obfuscate_release.mjs dist/index.js release/index.js
   artifacts:
     name: creamdeck-dist
-    paths: [dist/]
+    paths: [dist/, release/]
     expire_in: 1 week
 
 backend:
